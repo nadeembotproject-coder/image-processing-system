@@ -18,7 +18,16 @@ def fetch(path):
 def inpaint(image, mask):
     arr = np.array(image.convert("RGB"))
     m = np.array(mask.convert("L").resize(image.size))
-    _, binary = cv2.threshold(m, 10, 255, cv2.THRESH_BINARY)
+    # Prefer red brush strokes on the marked copy; otherwise accept a black/white mask.
+    overlay = np.array(mask.convert("RGB"))
+    hsv = cv2.cvtColor(overlay, cv2.COLOR_RGB2HSV)
+    red1 = cv2.inRange(hsv, np.array([0, 90, 70]), np.array([12, 255, 255]))
+    red2 = cv2.inRange(hsv, np.array([168, 90, 70]), np.array([180, 255, 255]))
+    red = cv2.bitwise_or(red1, red2)
+    if cv2.countNonZero(red) > 0:
+        binary = red
+    else:
+        _, binary = cv2.threshold(m, 245, 255, cv2.THRESH_BINARY)
     result = cv2.inpaint(cv2.cvtColor(arr, cv2.COLOR_RGB2BGR), binary, 5, cv2.INPAINT_TELEA)
     return Image.fromarray(cv2.cvtColor(result, cv2.COLOR_BGR2RGB))
 
@@ -53,7 +62,7 @@ def run():
         source = ImageEnhance.Sharpness(source).enhance(1.35)
     elif op == "remove_text":
         # OCR boxes become a conservative inpainting mask; verify result before use.
-        data = pytesseract.image_to_data(source, output_type=pytesseract.Output.DICT, config="--psm 11")
+        data = pytesseract.image_to_data(source, output_type=pytesseract.Output.DICT, config="--psm 11 -l eng+ara")
         mask = Image.new("L", source.size, 0)
         import PIL.ImageDraw
         draw = PIL.ImageDraw.Draw(mask)
