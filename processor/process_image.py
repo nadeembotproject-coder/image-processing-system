@@ -98,5 +98,5 @@ def run():
 
 if __name__ == "__main__":
     subprocess.run(["apt-get","update","-qq"],check=True)
-    subprocess.run(["apt-get","install","-y","-qq","tesseract-ocr"],check=True)
+    subprocess.run(["apt-get","install","-y","-qq","tesseract-ocr","tesseract-ocr-ara"],check=True)
     run()
