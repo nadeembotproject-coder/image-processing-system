@@ -19,7 +19,7 @@ def inpaint(image, mask):
     arr = np.array(image.convert("RGB"))
     m = np.array(mask.convert("L").resize(image.size))
     # Prefer red brush strokes on the marked copy; otherwise accept a black/white mask.
-    overlay = np.array(mask.convert("RGB"))
+    overlay = np.array(mask.convert("RGB").resize(image.size))
     hsv = cv2.cvtColor(overlay, cv2.COLOR_RGB2HSV)
     red1 = cv2.inRange(hsv, np.array([0, 90, 70]), np.array([12, 255, 255]))
     red2 = cv2.inRange(hsv, np.array([168, 90, 70]), np.array([180, 255, 255]))
