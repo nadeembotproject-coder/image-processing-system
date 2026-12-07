@@ -1,30 +1,35 @@
 # Image Processing System
 
-Cloudflare-first image processing backend for the Telegram bot ecosystem.
+Cloudflare-first image backend for the Telegram `/image` command.
 
-## Account boundary
-All Cloudflare resources for this project belong to the dedicated Cloudflare account signed in as `nadeemraffah@gmail.com`. Do not deploy or create resources in the Primary Cloudflare account.
+## Dedicated account boundary
+All resources belong only to the Cloudflare account `image-processing-system`. Never deploy this project to the Primary account. The active Telegram router/webhook is a separate system and must not be replaced.
 
-## Architecture
-- **Worker API**: accepts authenticated job requests, validates metadata, and coordinates work.
-- **R2**: stores original, intermediate, and result image objects. Enable R2 on the dedicated account before provisioning the bucket.
-- **Queues**: `image-processing-jobs` for asynchronous work and `image-processing-jobs-dlq` for exhausted failures.
-- **D1**: `image-processing-db` stores job state and metadata.
-- **KV**: `IMAGE_PROCESSING_CONFIG` stores non-secret configuration and feature flags.
-- **GitHub Actions**: on-demand compute runner for CPU/memory-intensive image operations; it is not a permanently running server.
+## Main components
+- Cloudflare Worker API: validates jobs and coordinates Telegram, storage, and dispatch.
+- R2 bucket `image-processing-system`: original, mask, and result objects.
+- D1 `image-processing-db`: job records and status.
+- Queue `image-processing-jobs` with DLQ `image-processing-jobs-dlq`: asynchronous dispatch.
+- KV `IMAGE_PROCESSING_CONFIG`: feature flags and non-secret configuration.
+- Workers AI binding: vision model integration can be added for image understanding and region suggestions; deprecated inpainting models are not used.
+- GitHub Actions: public-repository Ubuntu runners, one isolated 4-vCPU / 16-GB RAM VM per image job. Up to four simultaneous jobs are the initial target, subject to GitHub account concurrency.
 
-## Initial supported scope
-Plan and implement validation, metadata inspection, resize, format conversion (JPEG/PNG/WebP/AVIF where libraries/runtime support it), compression, thumbnails, and safe output delivery. AI/OCR/background removal are optional later modules and must not be required for basic conversions.
+## Important user-facing operations
+Resize, crop, rotate, convert JPG/PNG/WEBP, compress, grayscale, sharpen/enhance, OCR-based text removal, masked sticker/line/watermark removal, background removal (optional dependency), and image analysis.
 
-## Reliability and security
-- Queue messages contain job IDs and object keys, not image binaries.
-- Enforce input byte, pixel, dimension, and allowed-format limits.
-- Use idempotent job IDs, bounded retries, DLQ handling, leases/heartbeats, and stale-job reconciliation.
-- Keep credentials in Cloudflare secrets / GitHub secrets or OIDC; never commit tokens.
-- Use short-lived signed download URLs and clean temporary objects by lifecycle policy.
-- Do not expose this Worker publicly until authentication and R2 bindings are configured.
+For reliable sticker, logo, line, and watermark removal, users should provide a mask image marking the exact region. OCR text removal can work automatically but may damage nearby detail. No tool can guarantee perfect reconstruction of every image.
 
-## Current provisioning
-- D1, main Queue, DLQ, and KV have been created in the dedicated Cloudflare account.
-- R2 is not yet enabled on that account. Enable R2 in its Cloudflare Dashboard, then create the project bucket.
-- Worker deployment and bindings are the next stage.
+## Secrets — never commit them
+Set these Worker secrets in the dedicated Cloudflare account:
+- `TELEGRAM_BOT_TOKEN`
+- `INTERNAL_API_KEY`
+- `RUNNER_CALLBACK_SECRET`
+- `GITHUB_DISPATCH_TOKEN`
+
+Set GitHub repository variable:
+- `IMAGE_API_URL` = deployed Worker URL
+
+The GitHub token should be fine-grained and limited to this repository, with permission to create repository dispatch events. Do not paste tokens into chat or commit them to this public repository.
+
+## Deployment status
+The Worker code and queue bindings are prepared in source. Deployment and live Telegram integration require the four secrets above and an explicit call from the existing Telegram router for `/image`. Do not change its webhook or other commands as part of this repository.
