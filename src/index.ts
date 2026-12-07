@@ -42,12 +42,12 @@ async function sendMessage(env: Env, chatId: string, text: string) {
   });
   if (!response.ok) throw new Error("Telegram message delivery failed");
 }
-async function sendTelegramResult(env: Env, chatId: string, bytes: Uint8Array, jobId: string) {
+async function sendTelegramResult(env: Env, chatId: string, bytes: Uint8Array, jobId: string, extension: string, mime: string) {
   if (!env.TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN secret is not configured");
   const form = new FormData();
   form.set("chat_id",chatId);
   form.set("caption",`✅ انځور چمتو شو | ${jobId.slice(0,8)}`);
-  form.set("document",new Blob([bytes],{type:"image/webp"}),`image-${jobId.slice(0,8)}.webp`);
+  form.set("document",new Blob([bytes],{type:mime}),`image-${jobId.slice(0,8)}.${extension}`);
   const response = await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendDocument`,{method:"POST",body:form});
   if (!response.ok) throw new Error("Telegram could not send the processed image");
 }
@@ -117,7 +117,7 @@ export default {
         const outputKey=`jobs/${id}/result.webp`;
         await env.IMAGES_BUCKET.put(outputKey,bytes,{httpMetadata:{contentType:"image/webp"}});
         await env.DB.prepare("UPDATE image_jobs SET output_key=?,status='completed',finished_at=? WHERE id=?").bind(outputKey,Date.now(),id).run();
-        try { await sendTelegramResult(env,row.chat_id,bytes,id); }
+        try { await sendTelegramResult(env,row.chat_id,bytes,id,extension,mime); }
         catch(e) { await env.DB.prepare("UPDATE image_jobs SET status='delivery_failed' WHERE id=?").bind(id).run();return json({ok:false,error:e instanceof Error?e.message:"delivery_failed"},502); }
         return json({ok:true,status:"completed"});
       }
