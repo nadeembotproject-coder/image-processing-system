@@ -32,4 +32,10 @@ Set GitHub repository variable:
 The GitHub token should be fine-grained and limited to this repository, with permission to create repository dispatch events. Do not paste tokens into chat or commit them to this public repository.
 
 ## Deployment status
-The Worker code and queue bindings are prepared in source. Deployment and live Telegram integration require the four secrets above and an explicit call from the existing Telegram router for `/image`. Do not change its webhook or other commands as part of this repository.
+- Worker `image-processing-system` has been deployed to the dedicated Cloudflare account.
+- Queue consumer is attached to `image-processing-jobs` with concurrency set to 4 and the DLQ configured.
+- D1 schema `image_jobs` has been applied.
+- Workers AI binding uses Moondream 3.1 for image analysis; image reconstruction runs on isolated GitHub runners.
+- The Worker URL is `https://image-processing-system.image-processing-system.workers.dev`.
+- Live requests remain locked until the secrets below are set and the existing Telegram router forwards only its `/image` flow to this Worker. Do not change the Telegram webhook or other commands.
+
