@@ -25,10 +25,10 @@ async function sendMessage(env,chatId,text) {
   const r=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify({chat_id:chatId,text})});
   if (!r.ok) throw new Error("Telegram message delivery failed");
 }
-async function sendResult(env,chatId,bytes,id) {
+async function sendResult(env,chatId,bytes,id,format,mime) {
   if (!env.TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN secret is not configured");
   const form=new FormData(); form.set("chat_id",chatId); form.set("caption",`✅ انځور چمتو شو | ${id.slice(0,8)}`);
-  form.set("document",new Blob([bytes],{type:"image/webp"}),`image-${id.slice(0,8)}.webp`);
+  form.set("document",new Blob([bytes],{type:mime}),`image-${id.slice(0,8)}.${format}`);
   const r=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendDocument`,{method:"POST",body:form});
   if (!r.ok) throw new Error("Telegram could not send the processed image");
 }
@@ -90,10 +90,14 @@ export default {
         if (request.method!=="POST") return json({error:"method_not_allowed"},405);
         const bytes=new Uint8Array(await request.arrayBuffer());
         if (!bytes.length || bytes.byteLength>15*1024*1024) return json({error:"invalid_output_size"},413);
-        const outputKey=`jobs/${id}/result.webp`;
-        await env.IMAGES_BUCKET.put(outputKey,bytes,{httpMetadata:{contentType:"image/webp"}});
+        const format=(request.headers.get("x-output-format")??"webp").toLowerCase();
+        const formats={webp:"image/webp",jpeg:"image/jpeg",jpg:"image/jpeg",png:"image/png"};
+        const mime=formats[format]; if (!mime) return json({error:"unsupported_output_format"},400);
+        const extension=format==="jpg"?"jpeg":format;
+        const outputKey=`jobs/${id}/result.${extension}`;
+        await env.IMAGES_BUCKET.put(outputKey,bytes,{httpMetadata:{contentType:mime}});
         await env.DB.prepare("UPDATE image_jobs SET output_key=?,status='completed',finished_at=? WHERE id=?").bind(outputKey,Date.now(),id).run();
-        try { await sendResult(env,row.chat_id,bytes,id); }
+        try { await sendResult(env,row.chat_id,bytes,id,extension,mime); }
         catch(e) { await env.DB.prepare("UPDATE image_jobs SET status='delivery_failed' WHERE id=?").bind(id).run();return json({ok:false,error:e instanceof Error?e.message:"delivery_failed"},502); }
         return json({ok:true,status:"completed"});
       }
