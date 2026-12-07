@@ -1,0 +1,40 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "image-processing-system",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-07",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.05 }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "image-processing-db",
+      "database_id": "237f993d-c14c-418d-a000-c76d2f595a80"
+    }
+  ],
+  "r2_buckets": [
+    { "binding": "IMAGES_BUCKET", "bucket_name": "image-processing-system" }
+  ],
+  "kv_namespaces": [
+    { "binding": "CONFIG", "id": "367656a783c74e78ac92cba4c8a39e29" }
+  ],
+  "queues": {
+    "producers": [
+      { "binding": "JOBS_QUEUE", "queue": "image-processing-jobs" }
+    ],
+    "consumers": [
+      {
+        "queue": "image-processing-jobs",
+        "max_batch_size": 1,
+        "max_retries": 5,
+        "dead_letter_queue": "image-processing-jobs-dlq"
+      }
+    ]
+  },
+  "ai": { "binding": "AI" }
+}
