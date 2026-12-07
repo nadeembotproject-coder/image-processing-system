@@ -1,0 +1,4 @@
+Pillow==11.3.0
+opencv-python-headless==4.12.0.88
+pytesseract==0.3.13
+requests==2.32.5
