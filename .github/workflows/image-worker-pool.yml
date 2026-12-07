@@ -1,10 +1,12 @@
-name: Image Processing - 4 Worker Pool
+name: Image Processing Worker Pool
 
 on:
+  repository_dispatch:
+    types: [image-job]
   workflow_dispatch:
     inputs:
       test_mode:
-        description: "Run a safe runner-pool capacity test"
+        description: "Run a harmless runner capacity test"
         required: true
         type: boolean
         default: true
@@ -12,36 +14,30 @@ on:
 permissions:
   contents: read
 
-# This repository has a hard cap of four simultaneous image jobs.
-# The Cloudflare queue dispatcher will later submit one job per image task.
 jobs:
   image-worker:
-    name: Image worker slot ${{ matrix.slot }}
+    name: Image job
+    if: github.event_name == 'repository_dispatch' || inputs.test_mode
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      max-parallel: 4
-      matrix:
-        slot: [1, 2, 3, 4]
+    timeout-minutes: 25
     steps:
-      - name: Checkout this repository only
+      - name: Checkout public image-processing repository
         uses: actions/checkout@v4
-
-      - name: Report isolated runner resources
-        shell: bash
+      - name: Report isolated runner capacity
+        if: github.event_name == 'workflow_dispatch'
         run: |
-          echo "Worker slot: ${{ matrix.slot }}"
-          echo "Repository: ${GITHUB_REPOSITORY}"
-          echo "Runner: ${RUNNER_NAME}"
+          echo "Runner: $RUNNER_NAME"
           echo "CPU threads: $(nproc)"
-          echo "Memory:"
           free -h
-          echo "Disk:"
           df -h /
-
-      - name: Safe pool test
-        if: inputs.test_mode
+      - name: Install image dependencies
+        if: github.event_name == 'repository_dispatch'
         run: |
-          echo "Worker slot ${{ matrix.slot }} is ready."
-          echo "No user files are read or modified in this capacity test."
+          python -m pip install --upgrade pip
+          python -m pip install -r processor/requirements.txt
+      - name: Process image
+        if: github.event_name == 'repository_dispatch'
+        env:
+          IMAGE_API_URL: ${{ vars.IMAGE_API_URL }}
+          RUNNER_CALLBACK_SECRET: ${{ secrets.RUNNER_CALLBACK_SECRET }}
+        run: python processor/process_image.py
