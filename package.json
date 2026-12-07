@@ -1,0 +1,15 @@
+{
+  "name": "image-processing-system",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "check": "tsc --noEmit",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20261207.0",
+    "typescript": "^5.9.3"
+  }
+}
