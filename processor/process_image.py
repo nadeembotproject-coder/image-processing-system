@@ -92,7 +92,7 @@ def run():
         source = source.convert("RGB")
     source.save(output,format=fmt,quality=max(30,min(95,int(opts.get("quality",88)))),optimize=True)
     payload = output.getvalue()
-    r = requests.post(f"{API}/internal/jobs/{JOB_ID}/result",headers={**HEADERS,"Content-Type":"application/octet-stream"},data=payload,timeout=180)
+    r = requests.post(f"{API}/internal/jobs/{JOB_ID}/result",headers={**HEADERS,"Content-Type":"application/octet-stream","X-Output-Format":fmt.lower()},data=payload,timeout=180)
     r.raise_for_status()
     print(f"Job {JOB_ID} completed ({len(payload)} bytes)")
 
