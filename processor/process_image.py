@@ -1,4 +1,4 @@
-import io, os, sys, json, requests, subprocess
+import io, os, sys, json, requests
 from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 import cv2
 import numpy as np
@@ -97,6 +97,4 @@ def run():
     print(f"Job {JOB_ID} completed ({len(payload)} bytes)")
 
 if __name__ == "__main__":
-    subprocess.run(["apt-get","update","-qq"],check=True)
-    subprocess.run(["apt-get","install","-y","-qq","tesseract-ocr","tesseract-ocr-ara"],check=True)
     run()
