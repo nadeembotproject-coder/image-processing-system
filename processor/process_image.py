@@ -187,6 +187,15 @@ def run():
         source = ImageEnhance.Sharpness(source).enhance(1.35)
     elif op == "remove_text":
         source = restore_region(source, detect_text_mask(source))
+    elif op == "auto_clean":
+        # Best-effort single-image cleanup: OCR-detectable text only.
+        # Vision-language descriptions do not provide pixel masks, so do not guess sticker/logo regions.
+        try:
+            text_mask = detect_text_mask(source)
+            source = restore_region(source, text_mask)
+            print("Auto-clean: removed OCR-detected text regions")
+        except ValueError as exc:
+            print(f"Auto-clean: no reliable text mask; returning original image: {exc}")
     elif op == "remove_regions":
         marked = Image.open(io.BytesIO(fetch("mask")))
         source = restore_region(source, build_region_mask(marked, source.size, source))
@@ -197,7 +206,7 @@ def run():
         print(pytesseract.image_to_string(source, lang="eng+ara")[:3000])
 
     output = io.BytesIO()
-    fmt = str(opts.get("format", "WEBP")).upper()
+    fmt = "JPEG" if op == "auto_clean" else str(opts.get("format", "WEBP")).upper()
     if fmt not in ("WEBP", "JPEG", "PNG"):
         fmt = "WEBP"
     if fmt == "JPEG" and source.mode not in ("RGB", "L"):
