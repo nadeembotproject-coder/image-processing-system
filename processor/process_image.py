@@ -179,6 +179,14 @@ def run():
         source = source.rotate(int(opts.get("degrees", 90)) % 360, expand=True)
     elif op == "grayscale":
         source = ImageOps.grayscale(source).convert("RGB")
+    elif op == "compress":
+        quality = max(25, min(92, int(opts.get("quality", 72))))
+        max_side = max(256, min(4096, int(opts.get("max_side", 2560))))
+        if max(source.size) > max_side:
+            source.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    elif op == "convert":
+        requested = str(opts.get("format", "jpeg")).lower().replace(".", "")
+        opts["format"] = requested if requested in ("jpg", "jpeg", "png", "webp") else "jpeg"
     elif op == "sharpen":
         source = ImageEnhance.Sharpness(source).enhance(float(opts.get("factor", 1.8)))
     elif op == "enhance":
@@ -206,13 +214,33 @@ def run():
         print(pytesseract.image_to_string(source, lang="eng+ara")[:3000])
 
     output = io.BytesIO()
-    fmt = "JPEG" if op == "auto_clean" else str(opts.get("format", "WEBP")).upper()
+    if op == "remove_background":
+        fmt = "PNG"
+    elif op == "convert":
+        fmt = str(opts.get("format", "jpeg")).upper()
+    else:
+        fmt = "JPEG"
+    if fmt == "JPG":
+        fmt = "JPEG"
     if fmt not in ("WEBP", "JPEG", "PNG"):
-        fmt = "WEBP"
+        fmt = "JPEG"
+    quality = max(25, min(95, int(opts.get("quality", 72 if op == "compress" else 88))))
     if fmt == "JPEG" and source.mode not in ("RGB", "L"):
         source = source.convert("RGB")
-    source.save(output, format=fmt, quality=max(30, min(95, int(opts.get("quality", 88)))), optimize=True)
+    source.save(output, format=fmt, quality=quality, optimize=True)
     payload = output.getvalue()
+    if fmt == "JPEG" and len(payload) > 9 * 1024 * 1024:
+        for q in (78, 68, 58, 48, 38):
+            output = io.BytesIO()
+            source.save(output, format="JPEG", quality=q, optimize=True)
+            payload = output.getvalue()
+            if len(payload) <= 9 * 1024 * 1024:
+                break
+        while len(payload) > 9 * 1024 * 1024 and max(source.size) > 1200:
+            source.thumbnail((int(source.width * 0.85), int(source.height * 0.85)), Image.Resampling.LANCZOS)
+            output = io.BytesIO()
+            source.save(output, format="JPEG", quality=55, optimize=True)
+            payload = output.getvalue()
     r = requests.post(f"{API}/internal/jobs/{JOB_ID}/result", headers={**HEADERS, "Content-Type": "application/octet-stream", "X-Output-Format": fmt.lower()}, data=payload, timeout=180)
     r.raise_for_status()
     print(f"Job {JOB_ID} completed ({len(payload)} bytes)")
