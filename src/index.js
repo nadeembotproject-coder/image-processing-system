@@ -28,7 +28,7 @@ async function sendMessage(env,chatId,text) {
 async function sendResult(env,chatId,bytes,id,format,mime) {
   if (!env.TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN secret is not configured");
   const form=new FormData(); form.set("chat_id",chatId); form.set("caption",`✅ انځور چمتو شو | ${id.slice(0,8)}`);
-  const asPhoto = format === "jpeg" || format === "jpg" || format === "png";
+  const asPhoto = (format === "jpeg" || format === "jpg" || format === "png") && bytes.byteLength <= 9 * 1024 * 1024;
   form.set(asPhoto ? "photo" : "document",new Blob([bytes],{type:mime}),`image-${id.slice(0,8)}.${format}`);
   const method = asPhoto ? "sendPhoto" : "sendDocument";
   const r=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,{method:"POST",body:form});
