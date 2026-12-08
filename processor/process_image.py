@@ -1,100 +1,206 @@
-import io, os, sys, json, requests
-from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+import io, os, json, requests
+from PIL import Image, ImageEnhance, ImageOps, ImageDraw
 import cv2
 import numpy as np
 import pytesseract
 
 API = os.environ["IMAGE_API_URL"].rstrip("/")
 SECRET = os.environ["RUNNER_CALLBACK_SECRET"]
-JOB = json.loads(os.environ["GITHUB_EVENT_PATH"] and open(os.environ["GITHUB_EVENT_PATH"]).read())["client_payload"]
+JOB = json.loads(open(os.environ["GITHUB_EVENT_PATH"]).read())["client_payload"]
 JOB_ID = JOB["jobId"]
 HEADERS = {"Authorization": f"Bearer {SECRET}"}
+_LAMA = None
+_LAMA_TRIED = False
+
 
 def fetch(path):
     r = requests.get(f"{API}/internal/jobs/{JOB_ID}/{path}", headers=HEADERS, timeout=120)
     r.raise_for_status()
     return r.content
 
-def inpaint(image, mask):
-    arr = np.array(image.convert("RGB"))
-    m = np.array(mask.convert("L").resize(image.size))
-    # Prefer red brush strokes on the marked copy; otherwise accept a black/white mask.
-    overlay = np.array(mask.convert("RGB").resize(image.size))
-    hsv = cv2.cvtColor(overlay, cv2.COLOR_RGB2HSV)
-    red1 = cv2.inRange(hsv, np.array([0, 90, 70]), np.array([12, 255, 255]))
-    red2 = cv2.inRange(hsv, np.array([168, 90, 70]), np.array([180, 255, 255]))
-    red = cv2.bitwise_or(red1, red2)
+
+def lama_model():
+    global _LAMA, _LAMA_TRIED
+    if not _LAMA_TRIED:
+        _LAMA_TRIED = True
+        try:
+            from simple_lama_inpainting import SimpleLama
+            _LAMA = SimpleLama()
+            print("LaMa neural inpainting model loaded")
+        except Exception as exc:
+            print(f"LaMa unavailable; using OpenCV fallback: {type(exc).__name__}: {exc}")
+    return _LAMA
+
+
+def build_region_mask(marked_image, target_size):
+    marked = marked_image.convert("RGB").resize(target_size, Image.Resampling.NEAREST)
+    rgb = np.asarray(marked)
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    red_a = cv2.inRange(hsv, np.array([0, 65, 55]), np.array([14, 255, 255]))
+    red_b = cv2.inRange(hsv, np.array([166, 65, 55]), np.array([180, 255, 255]))
+    red = cv2.bitwise_or(red_a, red_b)
+
     if cv2.countNonZero(red) > 0:
-        binary = red
+        mask = red
     else:
-        _, binary = cv2.threshold(m, 245, 255, cv2.THRESH_BINARY)
-    result = cv2.inpaint(cv2.cvtColor(arr, cv2.COLOR_RGB2BGR), binary, 5, cv2.INPAINT_TELEA)
-    return Image.fromarray(cv2.cvtColor(result, cv2.COLOR_BGR2RGB))
+        gray = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY)
+        _, bright = cv2.threshold(gray, 220, 255, cv2.THRESH_BINARY)
+        _, dark = cv2.threshold(gray, 45, 255, cv2.THRESH_BINARY_INV)
+        bright_ratio = cv2.countNonZero(bright) / bright.size
+        dark_ratio = cv2.countNonZero(dark) / dark.size
+        if 0.001 < bright_ratio < 0.65:
+            mask = bright
+        elif 0.001 < dark_ratio < 0.35:
+            mask = dark
+        else:
+            raise ValueError("No clear red annotation or black/white mask found. Mark the areas to erase with a red brush.")
+
+    h, w = mask.shape
+    radius = max(2, min(15, round(min(h, w) / 700)))
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (radius * 2 + 1, radius * 2 + 1))
+    mask = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, kernel)
+    mask = cv2.dilate(mask, kernel, iterations=1)
+    if cv2.countNonZero(mask) == 0:
+        raise ValueError("The removal mask is empty.")
+    return Image.fromarray(mask, mode="L")
+
+
+def restore_region(image, mask):
+    original = image.convert("RGB")
+    binary = np.array(mask.convert("L").resize(original.size, Image.Resampling.NEAREST))
+    binary = np.where(binary > 0, 255, 0).astype(np.uint8)
+    if cv2.countNonZero(binary) == 0:
+        raise ValueError("Nothing was selected for removal.")
+
+    model = lama_model()
+    restored = None
+    if model is not None:
+        try:
+            max_side = 2048
+            scale = min(1.0, max_side / max(original.size))
+            if scale < 1.0:
+                size = (max(1, round(original.width * scale)), max(1, round(original.height * scale)))
+                model_image = original.resize(size, Image.Resampling.LANCZOS)
+                model_mask = Image.fromarray(binary).resize(size, Image.Resampling.NEAREST)
+            else:
+                model_image, model_mask = original, Image.fromarray(binary)
+            restored = model(model_image, model_mask).convert("RGB")
+            if restored.size != original.size:
+                restored = restored.resize(original.size, Image.Resampling.LANCZOS)
+            print("Removal engine: LaMa")
+        except Exception as exc:
+            print(f"LaMa inference failed; using OpenCV fallback: {type(exc).__name__}: {exc}")
+
+    if restored is None:
+        arr = np.asarray(original)
+        radius = max(3, min(9, round(min(original.size) / 500)))
+        bgr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+        telea = cv2.inpaint(bgr, binary, radius, cv2.INPAINT_TELEA)
+        ns = cv2.inpaint(bgr, binary, radius, cv2.INPAINT_NS)
+        chosen = telea if cv2.countNonZero(binary) < binary.size * 0.08 else ns
+        restored = Image.fromarray(cv2.cvtColor(chosen, cv2.COLOR_BGR2RGB))
+        print("Removal engine: OpenCV fallback")
+
+    alpha = cv2.GaussianBlur(binary, (0, 0), sigmaX=1.2).astype(np.float32) / 255.0
+    a = alpha[..., None]
+    blended = np.asarray(restored).astype(np.float32) * a + np.asarray(original).astype(np.float32) * (1.0 - a)
+    return Image.fromarray(np.clip(blended, 0, 255).astype(np.uint8))
+
+
+def detect_text_mask(image):
+    scale = min(2.0, max(1.0, 1800 / max(image.size)))
+    work = image.convert("RGB")
+    if scale > 1:
+        work = work.resize((round(work.width * scale), round(work.height * scale)), Image.Resampling.LANCZOS)
+    gray = cv2.cvtColor(np.asarray(work), cv2.COLOR_RGB2GRAY)
+    variants = [
+        Image.fromarray(gray),
+        Image.fromarray(cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1]),
+        Image.fromarray(cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY, 31, 11))
+    ]
+    boxes = []
+    for variant in variants:
+        for psm in (6, 11):
+            try:
+                data = pytesseract.image_to_data(variant, output_type=pytesseract.Output.DICT, config=f"--oem 3 --psm {psm} -l eng+ara")
+            except Exception as exc:
+                print(f"OCR pass failed: {exc}")
+                continue
+            for i, word in enumerate(data.get("text", [])):
+                try:
+                    confidence = float(data["conf"][i])
+                    if not word.strip() or confidence < 30:
+                        continue
+                    x, y = int(data["left"][i] / scale), int(data["top"][i] / scale)
+                    w, h = max(1, int(data["width"][i] / scale)), max(1, int(data["height"][i] / scale))
+                    px, py = max(3, int(w * 0.16)), max(3, int(h * 0.28))
+                    boxes.append((max(0, x-px), max(0, y-py), min(image.width, x+w+px), min(image.height, y+h+py)))
+                except (ValueError, KeyError, IndexError):
+                    continue
+
+    if not boxes:
+        raise ValueError("No readable text was detected. For stickers, logos, handwriting, or difficult text, use the marked-image removal option.")
+    mask = Image.new("L", image.size, 0)
+    draw = ImageDraw.Draw(mask)
+    for box in boxes:
+        draw.rectangle(box, fill=255)
+    arr = cv2.dilate(np.asarray(mask), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)), iterations=1)
+    return Image.fromarray(arr, mode="L")
+
 
 def run():
-    source = Image.open(io.BytesIO(fetch("input"))).convert("RGB")
+    source = Image.open(io.BytesIO(fetch("input")))
+    source = ImageOps.exif_transpose(source)
+    if source.width * source.height > 30_000_000:
+        source.thumbnail((6000, 6000), Image.Resampling.LANCZOS)
+    source = source.convert("RGB")
     op = JOB["operation"]
     opts = JOB.get("options", {})
+
     if op == "resize":
         w = max(1, min(4096, int(opts.get("width", 1024))))
         h = max(1, min(4096, int(opts.get("height", 1024))))
-        source.thumbnail((w,h), Image.Resampling.LANCZOS)
-    elif op == "compress":
-        pass
-    elif op == "convert":
-        pass
+        source.thumbnail((w, h), Image.Resampling.LANCZOS)
     elif op == "crop":
-        w,h = source.size
-        left = max(0,min(w-1,int(opts.get("left",0))))
-        top = max(0,min(h-1,int(opts.get("top",0))))
-        right = max(left+1,min(w,int(opts.get("right",w))))
-        bottom = max(top+1,min(h,int(opts.get("bottom",h))))
-        source = source.crop((left,top,right,bottom))
+        w, h = source.size
+        left = max(0, min(w-1, int(opts.get("left", 0))))
+        top = max(0, min(h-1, int(opts.get("top", 0))))
+        right = max(left+1, min(w, int(opts.get("right", w))))
+        bottom = max(top+1, min(h, int(opts.get("bottom", h))))
+        source = source.crop((left, top, right, bottom))
     elif op == "rotate":
-        source = source.rotate(int(opts.get("degrees",90)) % 360, expand=True)
+        source = source.rotate(int(opts.get("degrees", 90)) % 360, expand=True)
     elif op == "grayscale":
         source = ImageOps.grayscale(source).convert("RGB")
     elif op == "sharpen":
-        source = ImageEnhance.Sharpness(source).enhance(float(opts.get("factor",1.8)))
+        source = ImageEnhance.Sharpness(source).enhance(float(opts.get("factor", 1.8)))
     elif op == "enhance":
         source = ImageOps.autocontrast(source)
         source = ImageEnhance.Contrast(source).enhance(1.12)
         source = ImageEnhance.Sharpness(source).enhance(1.35)
     elif op == "remove_text":
-        # OCR boxes become a conservative inpainting mask; verify result before use.
-        data = pytesseract.image_to_data(source, output_type=pytesseract.Output.DICT, config="--psm 11 -l eng+ara")
-        mask = Image.new("L", source.size, 0)
-        import PIL.ImageDraw
-        draw = PIL.ImageDraw.Draw(mask)
-        for i, text in enumerate(data["text"]):
-            if text.strip() and int(data["conf"][i]) >= 35:
-                x,y,w,h = data["left"][i],data["top"][i],data["width"][i],data["height"][i]
-                pad = max(2, int(min(w,h)*0.12))
-                draw.rectangle((max(0,x-pad),max(0,y-pad),min(source.width,x+w+pad),min(source.height,y+h+pad)),fill=255)
-        source = inpaint(source,mask)
+        source = restore_region(source, detect_text_mask(source))
     elif op == "remove_regions":
-        mask_bytes = fetch("mask")
-        mask = Image.open(io.BytesIO(mask_bytes)).convert("L")
-        source = inpaint(source,mask)
+        marked = Image.open(io.BytesIO(fetch("mask")))
+        source = restore_region(source, build_region_mask(marked, source.size))
     elif op == "remove_background":
-        # rembg is an optional heavy dependency; fail explicitly rather than return a fake result.
         from rembg import remove
-        raw = remove(source)
-        source = raw.convert("RGBA")
+        source = remove(source).convert("RGBA")
     elif op == "analyze":
-        # Analysis is returned as a short image report in the job logs; no image pixels are changed.
-        print(pytesseract.image_to_string(source)[:3000])
+        print(pytesseract.image_to_string(source, lang="eng+ara")[:3000])
+
     output = io.BytesIO()
-    fmt = str(opts.get("format","WEBP")).upper()
-    if fmt not in ("WEBP","JPEG","PNG"):
+    fmt = str(opts.get("format", "WEBP")).upper()
+    if fmt not in ("WEBP", "JPEG", "PNG"):
         fmt = "WEBP"
-    if fmt == "JPEG" and source.mode not in ("RGB","L"):
+    if fmt == "JPEG" and source.mode not in ("RGB", "L"):
         source = source.convert("RGB")
-    source.save(output,format=fmt,quality=max(30,min(95,int(opts.get("quality",88)))),optimize=True)
+    source.save(output, format=fmt, quality=max(30, min(95, int(opts.get("quality", 88)))), optimize=True)
     payload = output.getvalue()
-    r = requests.post(f"{API}/internal/jobs/{JOB_ID}/result",headers={**HEADERS,"Content-Type":"application/octet-stream","X-Output-Format":fmt.lower()},data=payload,timeout=180)
+    r = requests.post(f"{API}/internal/jobs/{JOB_ID}/result", headers={**HEADERS, "Content-Type": "application/octet-stream", "X-Output-Format": fmt.lower()}, data=payload, timeout=180)
     r.raise_for_status()
     print(f"Job {JOB_ID} completed ({len(payload)} bytes)")
+
 
 if __name__ == "__main__":
     run()
