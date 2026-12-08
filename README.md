@@ -17,7 +17,7 @@ All resources belong only to the Cloudflare account `image-processing-system`. N
 ## Important user-facing operations
 Resize, crop, rotate, convert JPG/PNG/WEBP, compress, grayscale, sharpen/enhance, OCR-based text removal, masked sticker/line/watermark removal, background removal (optional dependency), and image analysis.
 
-For reliable sticker, logo, line, and watermark removal, users should provide a mask image marking the exact region. OCR text removal can work automatically but may damage nearby detail. No tool can guarantee perfect reconstruction of every image.
+Removal now prefers the LaMa neural inpainting model on CPU for marked regions and OCR-detected text, with OpenCV inpainting as a fallback. The runner installs the neural engine only for cleanup jobs and caches its model between compatible runs.\n\nFor stickers, logos, hand-drawn lines, and watermarks, users should send the original image and a second copy with the exact areas painted red. The mask detector compares the marked copy with the original so existing red objects are not intentionally selected. OCR cleanup runs multiple preprocessing and text-detection passes (English and Arabic-script OCR); small, stylized, curved, or low-contrast text may still be missed. No tool can guarantee perfect reconstruction, especially when removed content covers faces, fine details, or complex backgrounds.
 
 ## Secrets — never commit them
 Set these Worker secrets in the dedicated Cloudflare account:
