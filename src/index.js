@@ -1,5 +1,5 @@
 const MAX_INPUT = 15 * 1024 * 1024;
-const ALLOWED = new Set(["resize","compress","convert","crop","rotate","grayscale","sharpen","remove_text","remove_regions","remove_background","enhance","analyze"]);
+const ALLOWED = new Set(["resize","compress","convert","crop","rotate","grayscale","sharpen","remove_text","remove_regions","auto_clean","remove_background","enhance","analyze"]);
 const json = (data,status=200) => Response.json(data,{status,headers:{"cache-control":"no-store"}});
 async function secretOk(request,secret) {
   if (!secret) return false;
@@ -28,9 +28,12 @@ async function sendMessage(env,chatId,text) {
 async function sendResult(env,chatId,bytes,id,format,mime) {
   if (!env.TELEGRAM_BOT_TOKEN) throw new Error("TELEGRAM_BOT_TOKEN secret is not configured");
   const form=new FormData(); form.set("chat_id",chatId); form.set("caption",`✅ انځور چمتو شو | ${id.slice(0,8)}`);
-  form.set("document",new Blob([bytes],{type:mime}),`image-${id.slice(0,8)}.${format}`);
-  const r=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendDocument`,{method:"POST",body:form});
-  if (!r.ok) throw new Error("Telegram could not send the processed image");
+  const asPhoto = format === "jpeg" || format === "jpg" || format === "png";
+  form.set(asPhoto ? "photo" : "document",new Blob([bytes],{type:mime}),`image-${id.slice(0,8)}.${format}`);
+  const method = asPhoto ? "sendPhoto" : "sendDocument";
+  const r=await fetch(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`,{method:"POST",body:form});
+  const result=await r.json().catch(()=>({}));
+  if (!r.ok || !result.ok) throw new Error(result.description || "Telegram could not send the processed image");
 }
 async function dispatch(env,job) {
   if (!env.GITHUB_DISPATCH_TOKEN || !env.GITHUB_OWNER || !env.GITHUB_REPO) throw new Error("GitHub dispatch configuration is missing");
