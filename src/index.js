@@ -51,7 +51,7 @@ export default {
       if (url.pathname.startsWith("/api/") && !await secretOk(request,env.INTERNAL_API_KEY)) return json({error:"unauthorized"},401);
       if (request.method==="GET" && url.pathname==="/api/menu") return json({command:"/image",sections:[
         {title:"بنسټیز سمون",items:[["resize","اندازه بدلول"],["crop","انځور پرې کول"],["rotate","څرخ او اړول"],["compress","حجم کمول"],["convert","JPG / PNG / WEBP بدلول"],["sharpen","روښانه او تېزول"],["grayscale","تور او سپین"]]},
-        {title:"هوښیار پاکول",items:[["remove_text","متن پاکول"],["remove_regions","سټیکر، کرښې او واټرمارک پاکول"],["remove_background","شالید لرې کول"],["enhance","کیفیت لوړول"],["analyze","د عکس AI پېژندنه"]]}
+        {title:"هوښیار پاکول",items:[["remove_text","متن پاکول"],["remove_regions","د متن او ښکاره نښو اتومات پاکولو هڅه (ازمایښتي)"],["remove_background","شالید لرې کول"],["enhance","کیفیت لوړول"],["analyze","د عکس AI پېژندنه"]]}
       ]});
       if (request.method==="POST" && url.pathname==="/api/jobs") {
         const body=await request.json();
