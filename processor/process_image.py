@@ -129,7 +129,7 @@ def detect_text_mask(image):
     for variant in variants:
         for psm in (6, 11):
             try:
-                data = pytesseract.image_to_data(variant, output_type=pytesseract.Output.DICT, config=f"--oem 3 --psm {psm} -l eng+ara")
+                data = pytesseract.image_to_data(variant, output_type=pytesseract.Output.DICT, config=f"--oem 1 --psm {psm} -l eng+ara+pus+fas")
             except Exception as exc:
                 print(f"OCR pass failed: {exc}")
                 continue
