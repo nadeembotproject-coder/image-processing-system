@@ -56,15 +56,17 @@ export default {
       if (request.method==="POST" && url.pathname==="/api/jobs") {
         const body=await request.json();
         if (!body.chatId || !body.telegramFileId || !body.operation || !ALLOWED.has(body.operation)) return json({error:"invalid_request"},400);
-        if (body.operation==="remove_regions" && !body.maskTelegramFileId) return json({error:"mask_required",message:"Send a marked copy: draw red over the exact areas to erase."},400);
+        // Backward compatibility: old clients may still request remove_regions without a mask.
+        // In that case route to the safe single-image auto-clean pipeline instead of asking for a second photo.
+        const operation = body.operation==="remove_regions" && !body.maskTelegramFileId ? "auto_clean" : body.operation;
         const input=await telegramFile(env,body.telegramFileId);
         const id=crypto.randomUUID(),inputKey=`jobs/${id}/input`;
         await env.IMAGES_BUCKET.put(inputKey,input,{httpMetadata:{contentType:"application/octet-stream"}});
         let maskKey=null;
         if (body.maskTelegramFileId) { const mask=await telegramFile(env,body.maskTelegramFileId);maskKey=`jobs/${id}/mask`;await env.IMAGES_BUCKET.put(maskKey,mask); }
         const options=body.options??{};
-        await env.DB.prepare("INSERT INTO image_jobs (id,chat_id,operation,input_key,mask_key,options_json,status,created_at) VALUES (?,?,?,?,?,?,'queued',?)").bind(id,String(body.chatId),body.operation,inputKey,maskKey,JSON.stringify(options),Date.now()).run();
-        await env.JOBS_QUEUE.send({jobId:id,inputKey,operation:body.operation,options});
+        await env.DB.prepare("INSERT INTO image_jobs (id,chat_id,operation,input_key,mask_key,options_json,status,created_at) VALUES (?,?,?,?,?,?,'queued',?)").bind(id,String(body.chatId),operation,inputKey,maskKey,JSON.stringify(options),Date.now()).run();
+        await env.JOBS_QUEUE.send({jobId:id,inputKey,operation,options});
         return json({ok:true,jobId:id,status:"queued"},202);
       }
       if (request.method==="POST" && url.pathname==="/api/ai/analyze") {
