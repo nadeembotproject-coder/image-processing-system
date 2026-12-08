@@ -195,7 +195,7 @@ def run():
             source = restore_region(source, text_mask)
             print("Auto-clean: removed OCR-detected text regions")
         except ValueError as exc:
-            print(f"Auto-clean: no reliable text mask; returning original image: {exc}")
+            raise RuntimeError(f"Auto-clean could not safely detect removable text; refusing to send the unchanged original image: {exc}") from exc
     elif op == "remove_regions":
         marked = Image.open(io.BytesIO(fetch("mask")))
         source = restore_region(source, build_region_mask(marked, source.size, source))
