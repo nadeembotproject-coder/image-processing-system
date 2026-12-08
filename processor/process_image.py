@@ -32,13 +32,17 @@ def lama_model():
     return _LAMA
 
 
-def build_region_mask(marked_image, target_size):
+def build_region_mask(marked_image, target_size, original_image):
     marked = marked_image.convert("RGB").resize(target_size, Image.Resampling.NEAREST)
     rgb = np.asarray(marked)
     hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
     red_a = cv2.inRange(hsv, np.array([0, 65, 55]), np.array([14, 255, 255]))
     red_b = cv2.inRange(hsv, np.array([166, 65, 55]), np.array([180, 255, 255]))
     red = cv2.bitwise_or(red_a, red_b)
+    # Exclude red pixels that were already present in the original photograph.
+    original = np.asarray(original_image.convert("RGB").resize(target_size, Image.Resampling.NEAREST))
+    changed = (np.max(np.abs(rgb.astype(np.int16) - original.astype(np.int16)), axis=2) > 35).astype(np.uint8) * 255
+    red = cv2.bitwise_and(red, changed)
 
     if cv2.countNonZero(red) > 0:
         mask = red
@@ -182,7 +186,7 @@ def run():
         source = restore_region(source, detect_text_mask(source))
     elif op == "remove_regions":
         marked = Image.open(io.BytesIO(fetch("mask")))
-        source = restore_region(source, build_region_mask(marked, source.size))
+        source = restore_region(source, build_region_mask(marked, source.size, source))
     elif op == "remove_background":
         from rembg import remove
         source = remove(source).convert("RGBA")
