@@ -79,7 +79,7 @@ export default {
         await sendMessage(env,String(body.chatId),`🧠 د عکس AI تحلیل:\n${answer}`);
         return json({ok:true,answer});
       }
-      const match=url.pathname.match(/^\/internal\/jobs\/([a-f0-9-]+)\/(input|mask|result)$/i);
+      const match=url.pathname.match(/^\/internal\/jobs\/([a-f0-9-]+)\/(input|mask|result|failure)$/i);
       if (match) {
         if (!await secretOk(request,env.RUNNER_CALLBACK_SECRET)) return json({error:"unauthorized"},401);
         const [,id,action]=match;
@@ -91,6 +91,16 @@ export default {
           const object=await env.IMAGES_BUCKET.get(key);
           if (!object) return json({error:"object_not_found"},404);
           return new Response(object.body,{headers:{"content-type":object.httpMetadata?.contentType??"application/octet-stream","cache-control":"no-store"}});
+        }
+        if (action==="failure") {
+          if (request.method!=="POST") return json({error:"method_not_allowed"},405);
+          await env.DB.prepare("UPDATE image_jobs SET status='failed',finished_at=? WHERE id=?").bind(Date.now(),id).run();
+          try {
+            await sendMessage(env,row.chat_id,"❌ د عکس پروسس ناکام شو. اصلي عکس مو نه دی بدل شوی. لږ وروسته بیا هڅه وکړئ یا بل عکس وازمویئ.");
+          } catch (notifyError) {
+            console.error(JSON.stringify({message:"failure notification failed",jobId:id,error:notifyError instanceof Error?notifyError.message:String(notifyError)}));
+          }
+          return json({ok:true,status:"failed"});
         }
         if (request.method!=="POST") return json({error:"method_not_allowed"},405);
         const bytes=new Uint8Array(await request.arrayBuffer());
