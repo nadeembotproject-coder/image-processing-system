@@ -89,6 +89,9 @@ def restore_region(image, mask):
             else:
                 model_image, model_mask = original, Image.fromarray(binary)
             restored = model(model_image, model_mask).convert("RGB")
+            # LaMa pads dimensions to multiples of 8; crop padding instead of stretching it.
+            if restored.size != model_image.size:
+                restored = restored.crop((0, 0, model_image.width, model_image.height))
             if restored.size != original.size:
                 restored = restored.resize(original.size, Image.Resampling.LANCZOS)
             print("Removal engine: LaMa")
