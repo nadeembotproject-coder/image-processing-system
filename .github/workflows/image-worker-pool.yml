@@ -60,3 +60,11 @@ jobs:
           IMAGE_API_URL: ${{ vars.IMAGE_API_URL }}
           RUNNER_CALLBACK_SECRET: ${{ secrets.RUNNER_CALLBACK_SECRET }}
         run: python processor/process_image.py
+      - name: Notify Telegram when processing fails
+        if: ${{ failure() && github.event_name == 'repository_dispatch' }}
+        env:
+          IMAGE_API_URL: ${{ vars.IMAGE_API_URL }}
+          RUNNER_CALLBACK_SECRET: ${{ secrets.RUNNER_CALLBACK_SECRET }}
+          JOB_ID: ${{ github.event.client_payload.jobId }}
+        run: |
+          curl --fail-with-body --silent --show-error -X POST "$IMAGE_API_URL/internal/jobs/$JOB_ID/failure" -H "Authorization: Bearer $RUNNER_CALLBACK_SECRET" -H "Content-Type: application/json" --data '{"message":"processing_failed"}'
