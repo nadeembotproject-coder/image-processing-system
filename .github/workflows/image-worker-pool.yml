@@ -25,6 +25,8 @@ jobs:
     steps:
       - name: Checkout public image-processing repository
         uses: actions/checkout@v4
+      - name: Check processor Python syntax
+        run: python -m py_compile processor/process_image.py
       - name: Report isolated runner capacity
         if: github.event_name != 'repository_dispatch'
         run: |
